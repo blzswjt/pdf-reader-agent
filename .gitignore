@@ -48,3 +48,6 @@ uploads/*
 *.db
 *.xlsx
 *.docx
+
+# Data directory (SQLite, generated at runtime)
+data/
