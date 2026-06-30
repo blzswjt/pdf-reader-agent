@@ -8,7 +8,12 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-DATA_DIR = Path(__file__).parent / "data"
+# 支持 Railway 持久化卷挂载（环境变量 RAILWAY_VOLUME_MOUNT_PATH）
+_volume_path = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
+if _volume_path:
+    DATA_DIR = Path(_volume_path) / "reader_data"
+else:
+    DATA_DIR = Path(__file__).parent / "data"
 DB_PATH = DATA_DIR / "reader.db"
 
 
