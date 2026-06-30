@@ -18,6 +18,7 @@ from summarizer import summarize_chapter, summarize_chapter_stream, generate_ove
 from mindmap import generate_mindmap_stream, generate_chapter_mindmap_stream
 from glossary import extract_glossary_stream, merge_glossaries
 from reading_path import suggest_reading_path_stream
+from ai_detector import detect_ai_content_stream, analyze_text_features
 from qa import answer_stream
 
 app = FastAPI(title="PDF读书智能体", version="2.0.0")
@@ -674,6 +675,35 @@ async def export_overview():
         media_type="text/markdown",
         headers={"Content-Disposition": f"attachment; filename={book_title}_summary.md"}
     )
+
+
+# ============================================================
+# AI内容检测
+# ============================================================
+@app.post("/api/ai-detect/chapter/{chapter_id}/stream")
+async def ai_detect_chapter_stream(chapter_id: int):
+    """检测指定章节的AI内容率"""
+    ch = _get_chapter(chapter_id)
+    if not ch:
+        return JSONResponse({"error": "章节不存在"}, status_code=404)
+
+    def generate():
+        for chunk in detect_ai_content_stream(ch["content"], ch["title"]):
+            yield f"data: {json.dumps({'content': chunk}, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'done': True})}\n\n"
+
+    return StreamingResponse(generate(), media_type="text/event-stream")
+
+
+@app.get("/api/ai-detect/chapter/{chapter_id}/features")
+async def ai_detect_chapter_features(chapter_id: int):
+    """获取指定章节的统计特征分析"""
+    ch = _get_chapter(chapter_id)
+    if not ch:
+        return JSONResponse({"error": "章节不存在"}, status_code=404)
+
+    features = analyze_text_features(ch["content"])
+    return {"chapter_id": chapter_id, "features": features}
 
 
 # ============================================================

@@ -255,6 +255,7 @@
             <div class="tab" data-tab="mindmap" onclick="switchTab('mindmap')">思维导图</div>
             <div class="tab" data-tab="glossary" onclick="switchTab('glossary')">概念词典</div>
             <div class="tab" data-tab="qa" onclick="switchTab('qa')">智能答疑</div>
+            <div class="tab" data-tab="ai-detect" onclick="switchTab('ai-detect')">AI检测</div>
         </div>
         <div class="tab-content">
             <!-- 全书概览 -->
@@ -312,6 +313,21 @@
                     <button class="clear-btn" onclick="clearQA()">清空</button>
                 </div>
             </div></div>
+
+            <!-- AI内容检测 -->
+            <div class="panel" id="panel-ai-detect"><div class="glossary-box">
+                <div style="display:flex;gap:10px;margin-bottom:14px;align-items:center;flex-wrap:wrap;">
+                    <select id="aiDetectChapter" style="padding:8px 12px;border:1px solid var(--border);border-radius:6px;font-size:13px;background:var(--card);color:var(--text);flex:1;min-width:200px;">
+                        <option value="">选择要检测的章节...</option>
+                    </select>
+                    <button class="btn btn-primary btn-sm" onclick="runAiDetect()">检测AI率</button>
+                </div>
+                <div id="aiDetectFeatures" style="display:none;margin-bottom:14px;"></div>
+                <div id="aiDetectResult">
+                    <div class="empty-state"><h3>AI内容检测</h3><p>选择章节后点击检测，分析内容的AI生成概率</p></div>
+                </div>
+            </div></div>
+
         </div>
     </div>
 </div>
@@ -466,6 +482,13 @@ function renderChapterList(chapters) {
             '<span class="ch-title" title="' + esc(ch.title) + '">' + esc(ch.title) + '</span>' + checks + '</div>';
     });
     list.innerHTML = html;
+    // 更新AI检测章节下拉框
+    var sel = document.getElementById('aiDetectChapter');
+    if (sel) {
+        var opts = '<option value="">选择要检测的章节...</option>';
+        chapters.forEach(function(ch) { opts += '<option value="' + ch.id + '">' + esc(ch.title) + '</option>'; });
+        sel.innerHTML = opts;
+    }
 }
 
 function updateSidebarProgress(chapters) {
@@ -640,7 +663,7 @@ async function generateMindmap() {
                     var d = JSON.parse(lines[i].slice(6).trim());
                     if (d.content) {
                         fullText += d.content;
-                        // 清理 mermaid 代码（去掉markdown代码块标记）
+                        // 清理 mermaid 代码（去掉``mermaid\n?``\n?``的标记）
                         var cleaned = fullText.replace(/```mermaid\n?/g, '').replace(/```\n?/g, '').trim();
                         container.innerHTML = '<pre class="mermaid">' + cleaned + '</pre>';
                     }
@@ -826,9 +849,63 @@ function resetPanels() {
     document.getElementById('mermaidContainer').innerHTML = '<div class="empty-state"><h3>知识思维导图</h3><p>生成总结后可生成</p></div>';
     document.getElementById('glossaryList').innerHTML = '<div class="empty-state"><h3>概念词典</h3><p>提取书中关键术语</p></div>';
     document.getElementById('qaMessages').innerHTML = '<div class="empty-state"><h3>智能答疑</h3><p>基于文档回答问题</p></div>';
+    document.getElementById('aiDetectResult').innerHTML = '<div class="empty-state"><h3>AI内容检测</h3><p>选择章节后点击检测，分析内容的AI生成概率</p></div>';
+    document.getElementById('aiDetectFeatures').style.display = 'none';
     currentChapterId = null;
 }
 
+// ============================================================
+// AI内容检测
+// ============================================================
+async function runAiDetect() {
+    var select = document.getElementById('aiDetectChapter');
+    var chapterId = select.value;
+    if (!chapterId) { alert('请先选择章节'); return; }
+    var resultEl = document.getElementById('aiDetectResult');
+    var featuresEl = document.getElementById('aiDetectFeatures');
+    resultEl.innerHTML = '<div class="loading-text"><div class="loading" style="margin:0 auto;"></div><br>正在分析内容...</div>';
+    // 先获取统计特征
+    try {
+        var fRes = await fetch('/api/ai-detect/chapter/' + chapterId + '/features');
+        var fData = await fRes.json();
+        if (fData.features && !fData.features.error) {
+            var f = fData.features;
+            featuresEl.style.display = 'block';
+            featuresEl.innerHTML = '<div class="card" style="padding:14px;">' +
+                '<div style="font-size:12px;font-weight:600;color:var(--text2);margin-bottom:8px;">文本特征分析</div>' +
+                '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;font-size:11px;color:var(--text2);">' +
+                '<div>字数: <strong>' + f.total_chars + '</strong></div>' +
+                '<div>句子数: <strong>' + f.total_sentences + '</strong></div>' +
+                '<div>平均句长: <strong>' + f.avg_sentence_length + '</strong></div>' +
+                '<div>句长波动: <strong>' + f.sentence_length_std + '</strong></div>' +
+                '<div>词汇多样性: <strong>' + f.vocabulary_richness + '</strong></div>' +
+                '<div>段落均匀度: <strong>' + f.paragraph_uniformity + '</strong></div>' +
+                '</div>' +
+                '<div style="margin-top:8px;font-size:12px;">统计AI评分: <strong style="color:' +
+                (f.feature_score > 50 ? 'var(--danger)' : f.feature_score > 30 ? 'var(--warning)' : 'var(--success)') +
+                ';">' + f.feature_score + '/100</strong></div></div>';
+        }
+    } catch(e) {}
+    // 流式获取LLM分析
+    try {
+        var response = await fetch('/api/ai-detect/chapter/' + chapterId + '/stream', { method: 'POST' });
+        if (!response.ok) { var err = await response.json(); resultEl.innerHTML = '<div class="empty-state"><p>' + (err.error||'失败') + '</p></div>'; return; }
+        var reader = response.body.getReader(), decoder = new TextDecoder(), fullText = '', buffer = '';
+        resultEl.innerHTML = '<div class="card"><div class="md-content" id="aiDetectText"></div></div>';
+        var textDiv = document.getElementById('aiDetectText');
+        while (true) {
+            var result = await reader.read(); if (result.done) break;
+            buffer += decoder.decode(result.value, { stream: true });
+            var lines = buffer.split('\n'); buffer = lines.pop();
+            lines.forEach(function(line) {
+                if (!line.startsWith('data: ')) return;
+                try { var d = JSON.parse(line.slice(6).trim()); if (d.content) { fullText += d.content; textDiv.innerHTML = marked.parse(fullText); } } catch(e) {}
+            });
+        }
+    } catch(e) { resultEl.innerHTML = '<div class="empty-state"><p>检测失败: ' + e.message + '</p></div>'; }
+}
+
+// ============================================================
 // 启动
 loadBookshelf();
 </script>
